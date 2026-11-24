@@ -118,6 +118,15 @@ def nuova_sessione() -> requests.Session:
     return s
 
 
+def connessioni_nuove(s: requests.Session, e: BaseException) -> None:
+    """Dopo un 421 (Misdirected Request) il server rifiuta la connessione già aperta:
+    si chiudono quelle in cache e il tentativo successivo ne apre di nuove.
+    I cookie della sessione (servono per la paginazione) restano."""
+    risposta = getattr(e, "response", None)
+    if isinstance(e, requests.ConnectionError) or (risposta is not None and risposta.status_code == 421):
+        s.close()
+
+
 def get(s: requests.Session, url: str, **kw) -> requests.Response:
     """GET con 3 tentativi e pausa di cortesia."""
     for tentativo in range(3):
@@ -130,6 +139,7 @@ def get(s: requests.Session, url: str, **kw) -> requests.Response:
             if tentativo == 2:
                 raise
             log.warning("errore su %s (%s), riprovo", url, e)
+            connessioni_nuove(s, e)
             time.sleep(5 * (tentativo + 1))
     raise AssertionError("irraggiungibile")
 
@@ -181,6 +191,7 @@ def scarica(s: requests.Session, url: str) -> tuple[requests.Response, bytes]:
             if tentativo == 1:
                 raise
             log.warning("download fallito (%s), riprovo", e)
+            connessioni_nuove(s, e)
             time.sleep(5)
     raise AssertionError("irraggiungibile")
 

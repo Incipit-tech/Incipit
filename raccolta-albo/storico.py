@@ -121,7 +121,10 @@ def main() -> int:
             log.info("[%s] OK storico: %d pagine, %d nuovi, %d in totale",
                      c["slug"], e["pagine"], e["nuovi"], e["totale"])
             return True
-        except Exception:
+        except Exception as e:
+            if r.e_temporaneo(e):
+                log.warning("[%s] storico rinviato, portale non disponibile: %s", c["slug"], e)
+                return True
             log.exception("[%s] storico fallito", c["slug"])
             return False
 

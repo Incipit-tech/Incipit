@@ -134,6 +134,19 @@ def get(s: requests.Session, url: str, **kw) -> requests.Response:
     raise AssertionError("irraggiungibile")
 
 
+# Errori del portale che passano da soli (server sovraccarico o in manutenzione):
+# il comune si riprova alla raccolta successiva, senza dare l'allarme. L'elenco
+# online copre circa 15 giorni, quindi un'esecuzione saltata non perde atti.
+STATI_TEMPORANEI = {421, 429, 500, 502, 503, 504}
+
+
+def e_temporaneo(e: BaseException) -> bool:
+    if isinstance(e, (requests.Timeout, requests.ConnectionError)):
+        return True
+    risposta = getattr(e, "response", None)
+    return isinstance(e, requests.HTTPError) and risposta is not None and risposta.status_code in STATI_TEMPORANEI
+
+
 class FileSaltato(Exception):
     """Allegato non scaricato di proposito (troppo grande o troppo lento)."""
 
@@ -431,16 +444,20 @@ def main() -> int:
                          esito["in_lista"], esito["nuovi"], esito["allegati"])
                 riga = (esito["in_lista"], esito["nuovi"], esito["allegati"], "ok", None)
             except Exception as e:
-                ok = False
-                log.exception("[%s] raccolta fallita", c["slug"])
-                riga = (None, None, None, "errore", str(e)[:500])
+                if e_temporaneo(e):
+                    log.warning("[%s] portale non disponibile, rinviato alla prossima raccolta: %s", c["slug"], e)
+                    riga = (None, None, None, "rinviato", str(e)[:500])
+                else:
+                    ok = False
+                    log.exception("[%s] raccolta fallita", c["slug"])
+                    riga = (None, None, None, "errore", str(e)[:500])
             con.execute("INSERT INTO esecuzioni VALUES (?,?,?,?,?,?,?,?)",
                         (inizio, datetime.now().isoformat(timespec="seconds"), c["slug"], *riga))
             con.commit()
         con.close()
         return ok
 
-    # comuni diversi = server diversi: in parallelo non si carica nessuno di più
+    # un thread per comune (i tre portali stanno sullo stesso fornitore: pause di cortesia in get())
     with ThreadPoolExecutor(max_workers=len(comuni)) as pool:
         risultati = list(pool.map(un_comune, comuni))
     # riporta tutto nel file principale: i -wal/-shm non vanno nel repo dati

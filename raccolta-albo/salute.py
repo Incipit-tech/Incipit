@@ -6,7 +6,8 @@ partire l'email di GitHub, quindi nessuno deve più guardare il tab Actions ogni
 giorno: se non arriva l'email, la raccolta va.
 
 Per ogni comune controlla:
-  - che l'ultima esecuzione sia andata a buon fine;
+  - che non siano fallite tutte le ultime raccolte (una ogni tanto è normale:
+    il portale a volte è lento o in manutenzione);
   - che arrivino atti nuovi: nessun atto nuovo da più di GIORNI_SENZA_ATTI giorni
     lavorativi vuol dire, quasi sempre, che il portale è cambiato e lo scraper non
     legge più la lista (un comune pubblica ogni giorno lavorativo);
@@ -28,6 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 GIORNI_SENZA_ATTI = 3  # giorni lavorativi
+ESECUZIONI_KO = 6  # fasi registrate di fila non riuscite (2 per raccolta: metadati e allegati)
 
 
 def giorni_lavorativi_tra(da: date, a: date) -> int:
@@ -42,13 +44,16 @@ def giorni_lavorativi_tra(da: date, a: date) -> int:
 
 def controlla(con: sqlite3.Connection, slug: str, oggi: date) -> list[str]:
     problemi = []
-    ultima = con.execute(
-        "SELECT esito, messaggio, fine FROM esecuzioni WHERE comune=? ORDER BY fine DESC LIMIT 1", (slug,)
-    ).fetchone()
-    if not ultima:
+    # Un'esecuzione andata male ogni tanto è normale (portale lento o in manutenzione):
+    # l'allarme scatta solo se le ultime ESECUZIONI_KO sono tutte andate male.
+    ultime = con.execute(
+        "SELECT esito, messaggio, fine FROM esecuzioni WHERE comune=? ORDER BY fine DESC LIMIT ?",
+        (slug, ESECUZIONI_KO)).fetchall()
+    if not ultime:
         problemi.append("nessuna esecuzione registrata")
-    elif ultima[0] != "ok":
-        problemi.append(f"ultima esecuzione ({ultima[2]}) con esito '{ultima[0]}': {ultima[1] or ''}".strip())
+    elif len(ultime) == ESECUZIONI_KO and all(e != "ok" for e, _, _ in ultime):
+        esito, messaggio, fine = ultime[0]
+        problemi.append(f"ultime {ESECUZIONI_KO} esecuzioni non riuscite (l'ultima, {fine}: {esito} {messaggio or ''})".strip())
 
     ultimo_nuovo = con.execute("SELECT MAX(primo_avvistamento) FROM atti WHERE comune=?", (slug,)).fetchone()[0]
     if not ultimo_nuovo:
